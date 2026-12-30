@@ -79,6 +79,12 @@ h2{font-size:17px;margin:2px 0 8px}h3{font-size:15px;margin:16px 0 4px}
     <div class="msg" id="dashMsg"></div>
   </div>
 
+  <div class="card">
+    <h2>이번 사이클 수익률 움직임 (-10% ~ +10%)</h2>
+    <div id="cycleChart"></div>
+    <div class="small" id="cycleChartNote"></div>
+  </div>
+
   <div class="card"><div class="grid" id="stats"></div></div>
 
   <div class="card">
@@ -209,7 +215,52 @@ function effectiveSettings(){
   return d;
 }
 function stat(k,v){return '<div class="stat"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>';}
-function render(account,positions,orders){
+async function fetchBars(startIso){
+  try{
+    const start=(startIso||new Date(Date.now()-120*86400000).toISOString()).slice(0,10);
+    const j=await alpacaGet("/v2/stocks/TQQQ/bars?timeframe=1Day&start="+start+"&limit=200&feed=iex&adjustment=raw");
+    return (j&&j.bars)||[];
+  }catch(e){return [];}
+}
+function renderChart(cycles,filled,bars){
+  const el=$("cycleChart"),note=$("cycleChartNote");
+  const cur=cycles.length?cycles[cycles.length-1]:null;
+  if(!cur||!bars||!bars.length){el.innerHTML="";note.textContent="그래프 데이터가 없습니다.";return;}
+  const startT=cur.startAt?new Date(cur.startAt).getTime():0;
+  const buys=filled.filter(o=>o.side==="buy"&&new Date(o.filled_at||o.submitted_at).getTime()>=startT-86400000);
+  const pts=[];
+  for(const b of bars){
+    const bt=new Date(b.t).getTime();
+    if(bt<startT-86400000)continue;
+    let qty=0,cost=0;
+    for(const o of buys){
+      if(new Date(o.filled_at||o.submitted_at).getTime()<=bt+86400000){
+        const q=parseFloat(o.filled_qty);qty+=q;cost+=q*parseFloat(o.filled_avg_price);
+      }
+    }
+    if(qty>0&&cost>0)pts.push({t:b.t,pct:(b.c/(cost/qty)-1)*100});
+  }
+  if(pts.length<2){el.innerHTML="";note.textContent="그래프를 그릴 데이터가 아직 부족합니다.";return;}
+  const W=600,H=150,pad=8;
+  const y=v=>{const c=Math.max(-10,Math.min(10,v));return pad+(10-c)/20*(H-2*pad);};
+  const x=i=>pad+i/(pts.length-1)*(W-2*pad);
+  const line=pts.map((pt,i)=>x(i).toFixed(1)+","+y(pt.pct).toFixed(1)).join(" ");
+  const last=pts[pts.length-1].pct;
+  const mn=Math.min(...pts.map(pt=>pt.pct)),mx=Math.max(...pts.map(pt=>pt.pct));
+  const color=last>=0?"#c0392b":"#1e8449";
+  el.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block" role="img" aria-label="사이클 수익률 그래프">'
+    +'<line x1="'+pad+'" y1="'+y(10)+'" x2="'+(W-pad)+'" y2="'+y(10)+'" stroke="#c0392b" stroke-dasharray="4 4" stroke-width="1"/>'
+    +'<line x1="'+pad+'" y1="'+y(0)+'" x2="'+(W-pad)+'" y2="'+y(0)+'" stroke="#999" stroke-dasharray="4 4" stroke-width="1"/>'
+    +'<line x1="'+pad+'" y1="'+y(-10)+'" x2="'+(W-pad)+'" y2="'+y(-10)+'" stroke="#1e8449" stroke-dasharray="4 4" stroke-width="1"/>'
+    +'<text x="'+(W-pad)+'" y="'+(y(10)-2)+'" font-size="11" text-anchor="end" fill="#c0392b">+10% 목표</text>'
+    +'<text x="'+(W-pad)+'" y="'+(y(0)-2)+'" font-size="11" text-anchor="end" fill="#888">0%</text>'
+    +'<text x="'+(W-pad)+'" y="'+(y(-10)+12)+'" font-size="11" text-anchor="end" fill="#1e8449">-10%</text>'
+    +'<polyline points="'+line+'" fill="none" stroke="'+color+'" stroke-width="2.5" stroke-linejoin="round"/>'
+    +'<circle cx="'+x(pts.length-1)+'" cy="'+y(last)+'" r="4" fill="'+color+'"/>'
+    +'</svg>';
+  note.textContent="사이클 시작부터 일별 종가 기준 · 최저 "+pct(mn)+" · 최고 "+pct(mx)+" · 최근 종가 기준 "+pct(last);
+}
+function render(account,positions,orders,bars){
   const pos=(positions||[]).find(p=>p.symbol==="TQQQ");
   const{cycles,filled}=computeCycles(orders||[]);
   const open=cycles.length&&!cycles[cycles.length-1].closed?cycles[cycles.length-1]:null;
@@ -256,6 +307,7 @@ function render(account,positions,orders){
   }).join("")||'<tr><td colspan="8">사이클 기록이 없습니다</td></tr>';
   const soul=configCache&&configCache.soul;
   $("soulNote").textContent=soul?("영혼법으로 얼린 보유: "+Number(soul.qty).toFixed(6)+"주 · 원가 "+money(soul.cost)+" (새 사이클 수익만큼 조금씩 정리됩니다)"):"";
+  renderChart(cycles,filled,bars);
   const recent=[...(orders||[])].sort((a,b)=>new Date(b.submitted_at||b.created_at)-new Date(a.submitted_at||a.created_at)).slice(0,15);
   $("ordersBody").innerHTML=recent.map(o=>{
     const q=parseFloat(o.filled_qty||0),p=parseFloat(o.filled_avg_price||0);
@@ -269,7 +321,8 @@ async function refresh(){
   setMsg("dashMsg","불러오는 중…");
   try{
     const[account,positions,orders]=await Promise.all([alpacaGet("/v2/account"),alpacaGet("/v2/positions"),fetchOrders()]);
-    render(account,positions,orders);setMsg("dashMsg","");
+    const bars=await fetchBars();
+    render(account,positions,orders,bars);setMsg("dashMsg","");
   }catch(e){setMsg("dashMsg",netErr(e),"err");}
 }
 function netErr(e){
@@ -295,7 +348,8 @@ async function connect(){
     const account=await alpacaGet("/v2/account");
     localStorage.setItem(LS.key,key);localStorage.setItem(LS.secret,secret);
     const[positions,orders]=await Promise.all([alpacaGet("/v2/positions"),fetchOrders()]);
-    showDash(false);render(account,positions,orders);setMsg("connectMsg","");
+    const bars=await fetchBars();
+    showDash(false);render(account,positions,orders,bars);setMsg("connectMsg","");
     if(clean($("ghToken").value))loadConfig().catch(()=>{});
   }catch(e){setMsg("connectMsg",netErr(e),"err");}
 }
@@ -308,7 +362,8 @@ function sampleData(){
   const shares=17*10/52.61;
   configCache={version:2,symbol:"TQQQ",pause_buys:false,exhaustion_mode:"reset",current:{total_budget:400,splits:40,daily_budget:10,target_profit_pct:10},next:{total_budget:400,splits:40,daily_budget:10,target_profit_pct:10},soul:null};
   showDash(true);
-  render({cash:99000,equity:99175.47},[{symbol:"TQQQ",qty:String(shares),avg_entry_price:"52.61",current_price:"54.30",market_value:String(shares*54.30),cost_basis:"170"}],orders);
+  const bars=orders.map((o,i)=>({t:o.filled_at,c:52.61*(1+Math.sin(i/4)*0.05)}));
+  render({cash:99000,equity:99175.47},[{symbol:"TQQQ",qty:String(shares),avg_entry_price:"52.61",current_price:"54.30",market_value:String(shares*54.30),cost_basis:"170"}],orders,bars);
   showConfig();
   setMsg("configMsg","샘플 미리보기에서는 설정을 저장할 수 없습니다.");
 }
