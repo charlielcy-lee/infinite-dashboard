@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alpaca 무한매수법 대시보드</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--ink:#17201c;--muted:#66736c;--line:#dde5e0;--green:#177a4c;--red:#c0392b;--accent:#14532d;--warn:#fff4e0;--warnline:#e8b34b}
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic",sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:880px;margin:0 auto;padding:18px 14px 48px}
+h1{font-size:22px;margin:4px 0 2px}.sub{color:var(--muted);font-size:13px;margin-bottom:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.warn{background:var(--warn);border:1px solid var(--warnline);border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:14px}
+.banner{position:sticky;top:0;z-index:5;background:#7c2d12;color:#fff;text-align:center;padding:10px;font-weight:700;border-radius:0 0 12px 12px;margin:-18px -14px 14px;display:none}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input{width:100%;padding:11px;border:1px solid var(--line);border-radius:10px;font-size:16px;background:#fff;color:var(--ink)}
+button{border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:10px;padding:11px 16px;font-size:15px;cursor:pointer}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.big{font-size:44px;font-weight:800;line-height:1.1}
+.pos{color:var(--red)}.neg{color:var(--green)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{background:#f8faf9;border:1px solid var(--line);border-radius:12px;padding:12px}
+.stat .k{font-size:12px;color:var(--muted)}.stat .v{font-size:20px;font-weight:700;margin-top:3px}
+.bar{height:12px;background:#e6ece9;border-radius:99px;overflow:hidden;margin:8px 0}
+.bar>i{display:block;height:100%;background:var(--accent);width:0}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right}td:first-child,th:first-child{text-align:left}
+.msg{font-size:14px;margin-top:10px;white-space:pre-wrap}.err{color:var(--red)}.ok{color:var(--green)}
+.small{font-size:12px;color:var(--muted)}
+details{margin-top:10px}summary{cursor:pointer;font-size:14px}
+.switch{display:flex;align-items:center;gap:8px;font-size:14px}.switch input{width:auto}
+h2{font-size:17px;margin:2px 0 8px}h3{font-size:15px;margin:16px 0 4px}
+.formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 12px}
+@media(max-width:520px){.big{font-size:36px}button{flex:1}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="banner" id="sampleBanner">샘플 데이터입니다 — 실제 계좌가 아닙니다</div>
+<h1>Alpaca 무한매수법 대시보드</h1>
+<div class="sub">TQQQ · Paper Trading 전용</div>
+
+<section class="card" id="connectCard">
+  <div class="warn"><b>Paper 전용입니다.</b> Live(실계좌) 키는 절대 입력하지 마세요. 키는 이 브라우저에만 저장되고 Alpaca Paper 서버(paper-api.alpaca.markets)로만 전송됩니다.</div>
+  <label for="keyId">Paper Key ID</label>
+  <input id="keyId" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="PK로 시작하는 Paper 키">
+  <label for="secretKey">Paper Secret Key</label>
+  <input id="secretKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <div class="row" style="margin-top:14px">
+    <button class="primary" id="connectBtn">연결하기</button>
+    <button id="sampleBtn">미리보기 (샘플 데이터)</button>
+    <button id="diagBtn">연결 진단</button>
+  </div>
+  <div class="msg" id="connectMsg"></div>
+</section>
+
+<section id="dash" style="display:none">
+  <div class="card">
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <div class="small">누적 매수금액 대비 손익</div>
+        <div class="big" id="profitPct">-</div>
+        <div id="profitAmt" style="font-size:18px;font-weight:700">-</div>
+      </div>
+      <div style="text-align:right">
+        <div class="small">목표까지 남은 거리</div>
+        <div style="font-size:26px;font-weight:800" id="toTarget">-</div>
+        <div class="small" id="targetPrice">-</div>
+      </div>
+    </div>
+    <div class="bar"><i id="progressBar"></i></div>
+    <div class="small" id="progressText">-</div>
+    <div class="row" style="margin-top:12px">
+      <button id="refreshBtn">새로고침</button>
+      <label class="switch"><input type="checkbox" id="autoRefresh"> 60초 자동 새로고침</label>
+      <span class="small" id="updatedAt"></span>
+    </div>
+    <div class="msg" id="dashMsg"></div>
+  </div>
+
+  <div class="card"><div class="grid" id="stats"></div></div>
+
+  <div class="card">
+    <h2>전체 기간</h2>
+    <div class="grid" id="totals"></div>
+  </div>
+
+  <div class="card">
+    <h2>최근 주문</h2>
+    <div style="overflow-x:auto"><table><thead><tr><th>날짜</th><th>구분</th><th>수량</th><th>체결가</th><th>금액</th><th>상태</th></tr></thead><tbody id="ordersBody"></tbody></table></div>
+  </div>
+
+  <div class="card" id="settingsCard">
+    <h2>무한매수법 설정 (GitHub)</h2>
+    <div class="small">설정은 봇 저장소 infinite-bot의 config.json에 저장됩니다. 다음 사이클 설정은 현재 사이클이 끝나고 새 사이클이 시작될 때 적용됩니다.</div>
+    <label for="ghToken">GitHub Token (fine-grained, infinite-bot만 · Contents: Read and write)</label>
+    <input id="ghToken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="row" style="margin-top:10px">
+      <button id="loadConfigBtn">설정 불러오기</button>
+      <button id="pauseBtn" disabled>매수 중단</button>
+    </div>
+    <details>
+      <summary>GitHub Token 만드는 법</summary>
+      <ol style="font-size:14px;line-height:1.7">
+        <li>GitHub에서 <b>Settings</b> &gt; <b>Developer settings</b> &gt; <b>Personal access tokens</b> &gt; <b>Fine-grained tokens</b> &gt; <b>Generate new token</b></li>
+        <li><b>Repository access</b>에서 <b>Only select repositories</b>를 고르고 <b>infinite-bot</b>만 선택</li>
+        <li><b>Permissions</b> &gt; <b>Repository permissions</b> &gt; <b>Contents</b>를 <b>Read and write</b>로 설정</li>
+        <li>만들어진 토큰을 위 칸에 붙여넣고 <b>설정 불러오기</b>를 누르세요. 토큰은 이 브라우저에만 저장됩니다.</li>
+      </ol>
+    </details>
+    <div id="configArea" style="display:none">
+      <h3>현재 사이클 설정</h3>
+      <div class="small" id="currentConfig">-</div>
+      <h3>다음 사이클 설정 (다음 사이클부터 적용)</h3>
+      <div class="small" id="nextConfigState">-</div>
+      <div class="formgrid">
+        <div><label for="nextTotal">다음 총금액 ($)</label><input id="nextTotal" type="number" min="1" step="any"></div>
+        <div><label for="nextSplits">다음 분할 수 (회)</label><input id="nextSplits" type="number" min="1" step="1"></div>
+        <div><label for="nextDaily">다음 일일 매수금액 ($)</label><input id="nextDaily" type="number" min="0.01" step="any"></div>
+        <div><label for="nextTarget">다음 목표수익률 (%)</label><input id="nextTarget" type="number" min="0.1" step="any"></div>
+      </div>
+      <div class="small">일일 매수금액 = 총금액 ÷ 분할 수로 자동 연동됩니다. 일일금액을 바꾸면 분할 수가 다시 계산됩니다.</div>
+      <div class="row" style="margin-top:12px"><button class="primary" id="saveNextBtn">다음 사이클 설정 저장</button></div>
+    </div>
+    <div class="msg" id="configMsg"></div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button id="exitSampleBtn" style="display:none">샘플 미리보기 종료</button>
+      <button id="disconnectBtn">키 지우고 연결 해제</button>
+    </div>
+    <div class="small" style="margin-top:8px">연결 해제를 누르면 이 브라우저에 저장된 Alpaca 키와 GitHub 토큰이 모두 지워집니다.</div>
+  </div>
+</section>
+</div>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const ALPACA="https://paper-api.alpaca.markets";
+const GH_CONFIG="https://api.github.com/repos/charlielcy-lee/infinite-bot/contents/config.json";
+const LS={key:"alpaca_paper_key_id",secret:"alpaca_paper_secret",token:"github_infinite_bot_token"};
+let sampleMode=false,autoTimer=null,configCache=null,configSha=null;
+const money=n=>"$"+Number(n||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+const pct=n=>(n>=0?"+":"")+Number(n||0).toFixed(2)+"%";
+const clean=s=>(s||"").replace(/[\s\u200B-\u200D\uFEFF]/g,"");
+function setMsg(id,text,cls){const e=$(id);e.textContent=text||"";e.className="msg "+(cls||"");}
+async function fetchTimeout(url,opts,ms){
+  const c=new AbortController();const t=setTimeout(()=>c.abort(),ms||15000);
+  try{return await fetch(url,Object.assign({},opts,{signal:c.signal}));}finally{clearTimeout(t);}
+}
+function alpacaHeaders(){return{"APCA-API-KEY-ID":clean($("keyId").value),"APCA-API-SECRET-KEY":clean($("secretKey").value)};}
+async function alpacaGet(path){
+  const r=await fetchTimeout(ALPACA+path,{headers:alpacaHeaders()});
+  if(r.status===401||r.status===403)throw new Error("키가 거부됐습니다 ("+r.status+"). Paper Key ID와 Secret Key가 바뀌지 않았는지, Paper 계좌 키가 맞는지 확인해 주세요.");
+  if(!r.ok)throw new Error("Alpaca 응답 오류 ("+r.status+")");
+  return r.json();
+}
+async function fetchOrders(){
+  let all=[],until=null;
+  for(let i=0;i<10;i++){
+    let q="/v2/orders?status=all&limit=500&direction=desc&symbols=TQQQ";
+    if(until)q+="&until="+encodeURIComponent(until);
+    const page=await alpacaGet(q);
+    if(!Array.isArray(page)||page.length===0)break;
+    all=all.concat(page);
+    if(page.length<500)break;
+    const last=page[page.length-1];
+    until=last.submitted_at||last.created_at;
+    if(!until)break;
+  }
+  const seen=new Set();return all.filter(o=>{if(seen.has(o.id))return false;seen.add(o.id);return true;});
+}
+function computeCycles(orders){
+  const filled=orders.filter(o=>o.symbol==="TQQQ"&&parseFloat(o.filled_qty)>0&&parseFloat(o.filled_avg_price)>0)
+    .sort((a,b)=>new Date(a.filled_at||a.submitted_at)-new Date(b.filled_at||b.submitted_at));
+  const cycles=[];let qty=0,cur=null;
+  for(const o of filled){
+    const q=parseFloat(o.filled_qty),p=parseFloat(o.filled_avg_price),amt=q*p;
+    if(o.side==="buy"){
+      if(qty<=0.0001||!cur){cur={buys:0,buyCost:0,buyQty:0,sellProceeds:0,sellQty:0,closed:false};cycles.push(cur);}
+      cur.buys++;cur.buyCost+=amt;cur.buyQty+=q;qty+=q;
+    }else if(o.side==="sell"){
+      if(!cur){cur={buys:0,buyCost:0,buyQty:0,sellProceeds:0,sellQty:0,closed:false};cycles.push(cur);}
+      cur.sellProceeds+=amt;cur.sellQty+=q;qty-=q;
+      if(qty<=0.0001){qty=0;cur.closed=true;cur.realized=cur.sellProceeds-cur.buyCost;cur=null;}
+    }
+  }
+  return{cycles,filled};
+}
+function effectiveSettings(){
+  const d={total_budget:800,splits:40,daily_budget:10,target_profit_pct:10};
+  const c=configCache&&configCache.current;
+  if(c){for(const k of Object.keys(d)){if(c[k]!==null&&c[k]!==undefined)d[k]=Number(c[k]);}}
+  return d;
+}
+function stat(k,v){return '<div class="stat"><div class="k">'+k+'</div><div class="v">'+v+'</div></div>';}
+function render(account,positions,orders){
+  const pos=(positions||[]).find(p=>p.symbol==="TQQQ");
+  const{cycles,filled}=computeCycles(orders||[]);
+  const open=cycles.length&&!cycles[cycles.length-1].closed?cycles[cycles.length-1]:null;
+  const cur=open||{buys:0,buyCost:0,buyQty:0,sellProceeds:0};
+  const s=effectiveSettings();
+  const shares=pos?parseFloat(pos.qty):0;
+  const avg=pos?parseFloat(pos.avg_entry_price):(cur.buyQty?cur.buyCost/cur.buyQty:0);
+  const price=pos?parseFloat(pos.current_price):0;
+  const mkt=pos?parseFloat(pos.market_value):0;
+  const cum=cur.buyCost>0?cur.buyCost:(pos?parseFloat(pos.cost_basis):0);
+  const profit=mkt-cum,profitPct=cum>0?profit/cum*100:0;
+  const targetPrice=avg*(1+s.target_profit_pct/100);
+  const remainPp=s.target_profit_pct-profitPct;
+  const remainSplits=Math.max(0,s.splits-cur.buys);
+  const remainBudget=Math.max(0,s.total_budget-cum);
+  $("profitPct").textContent=cum>0?pct(profitPct):"보유 없음";
+  $("profitPct").className="big "+(profit>=0?"pos":"neg");
+  $("profitAmt").textContent=cum>0?(profit>=0?"+":"−")+money(Math.abs(profit)).slice(0):"";
+  $("profitAmt").className=profit>=0?"pos":"neg";
+  $("toTarget").textContent=cum>0?remainPp.toFixed(2)+"%p 남음":"-";
+  $("targetPrice").textContent=avg>0?"목표 매도가 "+money(targetPrice)+" (+"+s.target_profit_pct+"%)":"";
+  $("progressBar").style.width=Math.min(100,s.splits?cur.buys/s.splits*100:0)+"%";
+  $("progressText").textContent=cur.buys+"회 / 총 "+s.splits+"회 진행 · 남은 분할 "+remainSplits+"회 (총 "+s.splits+"회 기준)";
+  $("stats").innerHTML=
+    stat("현재 사이클 매수 횟수",cur.buys+"회 / 총 "+s.splits+"회")+
+    stat("남은 분할 (총 "+s.splits+"회 기준)",remainSplits+"회")+
+    stat("누적 매수금액",money(cum))+
+    stat("보유 주식수",shares.toLocaleString("en-US",{maximumFractionDigits:6})+"주")+
+    stat("평단가",avg?money(avg):"-")+
+    stat("현재가",price?money(price):"-")+
+    stat("평가금액",money(mkt))+
+    stat("남은 예산",money(remainBudget))+
+    stat("현금",money(account?account.cash:0))+
+    stat("총자산",money(account?account.equity:0));
+  const totBuy=cycles.reduce((a,c)=>a+c.buyCost,0);
+  const totSell=cycles.reduce((a,c)=>a+c.sellProceeds,0);
+  const realized=cycles.filter(c=>c.closed).reduce((a,c)=>a+(c.realized||0),0);
+  const doneCount=cycles.filter(c=>c.closed).length;
+  $("totals").innerHTML=
+    stat("전체 누적 매수",money(totBuy))+
+    stat("전체 누적 매도",money(totSell))+
+    stat("완료 사이클",doneCount+"회")+
+    stat("완료 사이클 실현손익",(realized>=0?"+":"−")+money(Math.abs(realized)));
+  const recent=[...(orders||[])].sort((a,b)=>new Date(b.submitted_at||b.created_at)-new Date(a.submitted_at||a.created_at)).slice(0,15);
+  $("ordersBody").innerHTML=recent.map(o=>{
+    const q=parseFloat(o.filled_qty||0),p=parseFloat(o.filled_avg_price||0);
+    const d=new Date(o.filled_at||o.submitted_at||o.created_at);
+    return "<tr><td>"+d.toLocaleDateString("ko-KR")+"</td><td>"+(o.side==="buy"?"매수":"매도")+"</td><td>"+(q?q.toFixed(4):"-")+"</td><td>"+(p?money(p):"-")+"</td><td>"+(q&&p?money(q*p):"-")+"</td><td>"+o.status+"</td></tr>";
+  }).join("")||'<tr><td colspan="6">주문이 없습니다</td></tr>';
+  $("updatedAt").textContent="마지막 업데이트 "+new Date().toLocaleTimeString("ko-KR");
+}
+async function refresh(){
+  if(sampleMode)return;
+  setMsg("dashMsg","불러오는 중…");
+  try{
+    const[account,positions,orders]=await Promise.all([alpacaGet("/v2/account"),alpacaGet("/v2/positions"),fetchOrders()]);
+    render(account,positions,orders);setMsg("dashMsg","");
+  }catch(e){setMsg("dashMsg",netErr(e),"err");}
+}
+function netErr(e){
+  if(e&&/키가 거부|응답 오류/.test(e.message))return e.message;
+  return "연결이 닿지 않았습니다. 인터넷 연결, VPN, 차단 확장 프로그램을 확인하고 새로고침을 눌러 주세요. ("+(e&&e.message?e.message:e)+")";
+}
+function showDash(sample){
+  sampleMode=!!sample;
+  $("connectCard").style.display="none";$("dash").style.display="block";
+  $("sampleBanner").style.display=sample?"block":"none";
+  $("exitSampleBtn").style.display=sample?"inline-block":"none";
+  $("refreshBtn").disabled=sample;$("autoRefresh").disabled=sample;
+  $("loadConfigBtn").disabled=sample;$("saveNextBtn").disabled=sample;$("pauseBtn").disabled=sample||!configCache;
+}
+async function connect(){
+  const key=clean($("keyId").value),secret=clean($("secretKey").value);
+  $("keyId").value=key;$("secretKey").value=secret;
+  if(!key||!secret){setMsg("connectMsg","Key ID와 Secret Key를 모두 입력해 주세요.","err");return;}
+  if(/^AK/i.test(key)){setMsg("connectMsg","이건 Live(실계좌) 키로 보입니다. Paper 키(PK로 시작)만 입력하세요.","err");return;}
+  if(!/^PK/i.test(key)){setMsg("connectMsg","Paper Key ID는 보통 PK로 시작합니다. Key ID와 Secret Key가 바뀌지 않았는지 확인해 주세요.","err");return;}
+  setMsg("connectMsg","연결 중…");
+  try{
+    const account=await alpacaGet("/v2/account");
+    localStorage.setItem(LS.key,key);localStorage.setItem(LS.secret,secret);
+    const[positions,orders]=await Promise.all([alpacaGet("/v2/positions"),fetchOrders()]);
+    showDash(false);render(account,positions,orders);setMsg("connectMsg","");
+    if(clean($("ghToken").value))loadConfig().catch(()=>{});
+  }catch(e){setMsg("connectMsg",netErr(e),"err");}
+}
+function sampleData(){
+  const orders=[];let day=new Date();day.setDate(day.getDate()-80);
+  const push=(side,q,p)=>{day=new Date(day.getTime()+86400000);orders.push({id:"s"+orders.length,symbol:"TQQQ",side:side,filled_qty:String(q),filled_avg_price:String(p),status:"filled",submitted_at:day.toISOString(),filled_at:day.toISOString()});};
+  for(let i=0;i<40;i++)push("buy",10/40,40);
+  push("sell",10,44);
+  for(let i=0;i<17;i++)push("buy",10/52.61,52.61);
+  const shares=17*10/52.61;
+  configCache={version:1,symbol:"TQQQ",pause_buys:false,current:{total_budget:800,splits:40,daily_budget:10,target_profit_pct:10},next:{total_budget:800,splits:80,daily_budget:10,target_profit_pct:10}};
+  showDash(true);
+  render({cash:99000,equity:99175.47},[{symbol:"TQQQ",qty:String(shares),avg_entry_price:"52.61",current_price:"54.30",market_value:String(shares*54.30),cost_basis:"170"}],orders);
+  showConfig();
+  setMsg("configMsg","샘플 미리보기에서는 설정을 저장할 수 없습니다.");
+}
+async function diagnose(){
+  setMsg("connectMsg","진단 중…");
+  const probe=async(url,opts)=>{try{const r=await fetchTimeout(url,opts||{},10000);return "응답 "+r.status;}catch(e){return "응답 없음";}};
+  const a=await probe(ALPACA+"/v2/clock");
+  const g=await probe("https://api.github.com/zen");
+  const ok=a!=="응답 없음"&&g!=="응답 없음";
+  setMsg("connectMsg","진단: Alpaca "+a+" · GitHub "+g+(ok?" — 외부 연결은 정상입니다. 연결이 안 되면 키를 확인하세요.":" — 이 페이지에서 외부 연결이 닿지 않습니다. VPN/차단 확장 프로그램/네트워크를 확인하세요."),ok?"ok":"err");
+}
+/* GitHub config */
+function ghHeaders(){return{"Authorization":"Bearer "+clean($("ghToken").value),"Accept":"application/vnd.github+json"};}
+function b64encodeUtf8(s){return btoa(String.fromCharCode(...new TextEncoder().encode(s)));}
+function b64decodeUtf8(s){const bin=atob(s.replace(/\n/g,""));return new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0)));}
+async function ghGetConfig(){
+  const r=await fetchTimeout(GH_CONFIG,{headers:ghHeaders()});
+  if(r.status===401||r.status===403)throw new Error("GitHub 토큰이 거부됐습니다 ("+r.status+"). 토큰 권한(Contents: Read and write)과 infinite-bot 선택을 확인해 주세요.");
+  if(r.status===404)throw new Error("config.json을 찾지 못했습니다 (404). 토큰이 infinite-bot 저장소를 선택했는지 확인해 주세요.");
+  if(!r.ok)throw new Error("GitHub 응답 오류 ("+r.status+")");
+  const j=await r.json();configSha=j.sha;configCache=JSON.parse(b64decodeUtf8(j.content));return configCache;
+}
+async function ghPutConfig(message){
+  const body={message:message,content:b64encodeUtf8(JSON.stringify(configCache,null,2)+"\n"),sha:configSha};
+  let r=await fetchTimeout(GH_CONFIG,{method:"PUT",headers:Object.assign({"Content-Type":"application/json"},ghHeaders()),body:JSON.stringify(body)});
+  if(r.status===409){
+    const fresh=await ghGetConfig();
+    const keepNext=configCache.next,keepPause=configCache.pause_buys;
+    configCache=fresh;
+    if(message.indexOf("다음")>=0)configCache.next=keepNext;else configCache.pause_buys=keepPause;
+    body.content=b64encodeUtf8(JSON.stringify(configCache,null,2)+"\n");body.sha=configSha;
+    r=await fetchTimeout(GH_CONFIG,{method:"PUT",headers:Object.assign({"Content-Type":"application/json"},ghHeaders()),body:JSON.stringify(body)});
+  }
+  if(r.status===401||r.status===403)throw new Error("GitHub 토큰이 거부됐습니다 ("+r.status+"). Contents: Read and write 권한을 확인해 주세요.");
+  if(!r.ok)throw new Error("GitHub 저장 실패 ("+r.status+")");
+  const j=await r.json();if(j.content&&j.content.sha)configSha=j.content.sha;
+}
+function fmtSettings(s){
+  if(!s)return "설정 없음";
+  const total=s.total_budget==null?"미설정(기본 $800)":money(s.total_budget);
+  const splits=s.splits==null?"미설정(기본 40회)":s.splits+"회";
+  return "총금액 "+total+" · 분할 "+splits+" · 일일 "+money(s.daily_budget)+" · 목표 +"+s.target_profit_pct+"%";
+}
+function showConfig(){
+  if(!configCache)return;
+  $("configArea").style.display="block";
+  $("currentConfig").textContent=fmtSettings(configCache.current)+(configCache.pause_buys?" · 매수 중단 중":"");
+  $("nextConfigState").textContent=configCache.next?("저장된 다음 설정: "+fmtSettings(configCache.next)):"설정 없음 — 현재 설정 유지";
+  const base=configCache.next||Object.assign({},effectiveSettings());
+  $("nextTotal").value=base.total_budget;$("nextSplits").value=base.splits;
+  $("nextDaily").value=base.daily_budget;$("nextTarget").value=base.target_profit_pct;
+  const pb=$("pauseBtn");pb.disabled=sampleMode;
+  pb.textContent=configCache.pause_buys?"매수 중단 중 — 재개":"매수 중단";
+}
+async function loadConfig(){
+  const token=clean($("ghToken").value);$("ghToken").value=token;
+  if(!token){setMsg("configMsg","GitHub Token을 먼저 입력해 주세요.","err");return;}
+  setMsg("configMsg","설정 불러오는 중…");
+  try{await ghGetConfig();localStorage.setItem(LS.token,token);showConfig();setMsg("configMsg","설정을 불러왔습니다.","ok");}
+  catch(e){setMsg("configMsg",netErr(e),"err");}
+}
+async function saveNext(){
+  const total=parseFloat($("nextTotal").value),splits=parseInt($("nextSplits").value,10),
+        daily=parseFloat($("nextDaily").value),target=parseFloat($("nextTarget").value);
+  if(!(total>0&&splits>=1&&daily>0&&target>0)){setMsg("configMsg","총금액, 분할 수, 일일금액, 목표수익률을 모두 올바르게 입력해 주세요.","err");return;}
+  setMsg("configMsg","저장 중…");
+  try{
+    if(!configCache)await ghGetConfig();
+    configCache.next={total_budget:total,splits:splits,daily_budget:Math.round(daily*100)/100,target_profit_pct:target};
+    await ghPutConfig("대시보드: 다음 사이클 설정 변경");
+    showConfig();setMsg("configMsg","다음 사이클 설정을 저장했습니다. 현재 사이클에는 영향이 없습니다.","ok");
+  }catch(e){setMsg("configMsg",netErr(e),"err");}
+}
+async function togglePause(){
+  if(!configCache)return;
+  const turningOn=!configCache.pause_buys;
+  if(turningOn&&!confirm("새 매수를 중단할까요? 목표수익률에 도달하면 매도는 그대로 실행됩니다."))return;
+  setMsg("configMsg","저장 중…");
+  try{
+    configCache.pause_buys=turningOn;
+    await ghPutConfig(turningOn?"대시보드: 매수 중단":"대시보드: 매수 재개");
+    showConfig();setMsg("configMsg",turningOn?"매수를 중단했습니다. 목표 도달 시 매도는 유지됩니다.":"매수를 재개했습니다.","ok");
+  }catch(e){configCache.pause_buys=!turningOn;setMsg("configMsg",netErr(e),"err");}
+}
+function linkForm(changed){
+  const total=parseFloat($("nextTotal").value),splits=parseInt($("nextSplits").value,10),daily=parseFloat($("nextDaily").value);
+  if(changed==="daily"&&total>0&&daily>0){$("nextSplits").value=Math.max(1,Math.round(total/daily));}
+  else if(total>0&&splits>=1){$("nextDaily").value=Math.round(total/splits*100)/100;}
+}
+$("connectBtn").addEventListener("click",connect);
+$("sampleBtn").addEventListener("click",sampleData);
+$("diagBtn").addEventListener("click",diagnose);
+$("refreshBtn").addEventListener("click",refresh);
+$("loadConfigBtn").addEventListener("click",loadConfig);
+$("saveNextBtn").addEventListener("click",saveNext);
+$("pauseBtn").addEventListener("click",togglePause);
+$("nextTotal").addEventListener("input",()=>linkForm("total"));
+$("nextSplits").addEventListener("input",()=>linkForm("splits"));
+$("nextDaily").addEventListener("input",()=>linkForm("daily"));
+$("autoRefresh").addEventListener("change",e=>{
+  clearInterval(autoTimer);
+  if(e.target.checked)autoTimer=setInterval(refresh,60000);
+});
+$("exitSampleBtn").addEventListener("click",()=>{sampleMode=false;configCache=null;$("sampleBanner").style.display="none";$("dash").style.display="none";$("connectCard").style.display="block";});
+$("disconnectBtn").addEventListener("click",()=>{
+  localStorage.removeItem(LS.key);localStorage.removeItem(LS.secret);localStorage.removeItem(LS.token);
+  $("keyId").value="";$("secretKey").value="";$("ghToken").value="";
+  clearInterval(autoTimer);sampleMode=false;configCache=null;
+  $("sampleBanner").style.display="none";$("dash").style.display="none";$("connectCard").style.display="block";
+  setMsg("connectMsg","저장된 키와 토큰을 지웠습니다.","ok");
+});
+(function init(){
+  const k=localStorage.getItem(LS.key),s=localStorage.getItem(LS.secret),t=localStorage.getItem(LS.token);
+  if(t)$("ghToken").value=t;
+  if(k&&s){$("keyId").value=k;$("secretKey").value=s;connect();}
+})();
+</script>
+</body>
+</html>
