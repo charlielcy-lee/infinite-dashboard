@@ -82,8 +82,9 @@ h2{font-size:17px;margin:2px 0 8px}h3{font-size:15px;margin:16px 0 4px}
   <div class="card"><div class="grid" id="stats"></div></div>
 
   <div class="card">
-    <h2>전체 기간</h2>
-    <div class="grid" id="totals"></div>
+    <h2>사이클별 실적</h2>
+    <div style="overflow-x:auto"><table><thead><tr><th>사이클</th><th>기간</th><th>매수</th><th>누적 매수</th><th>매도 금액</th><th>실현손익</th><th>수익률</th><th>상태</th></tr></thead><tbody id="cyclesBody"></tbody></table></div>
+    <div class="small" id="soulNote" style="margin-top:8px"></div>
   </div>
 
   <div class="card">
@@ -122,6 +123,14 @@ h2{font-size:17px;margin:2px 0 8px}h3{font-size:15px;margin:16px 0 4px}
       </div>
       <div class="small">일일 매수금액 = 총금액 ÷ 분할 수로 자동 연동됩니다. 일일금액을 바꾸면 분할 수가 다시 계산됩니다.</div>
       <div class="row" style="margin-top:12px"><button class="primary" id="saveNextBtn">다음 사이클 설정 저장</button></div>
+      <h3>분할 소진 시 처리 방식</h3>
+      <div class="small">정해진 분할 횟수를 다 샀는데 목표수익률에 못 닿았을 때의 처리입니다. 원래 기준은 손실 -10% 이내면 전량 매도 후 재시작, -10%보다 크면 영혼법입니다.</div>
+      <label for="exhaustionMode">소진 시 방식</label>
+      <select id="exhaustionMode" style="width:100%;padding:10px;border:1px solid var(--border,#ccc);border-radius:8px;font-size:16px">
+        <option value="reset">전량 매도하고 새 사이클 시작</option>
+        <option value="soul">영혼법 (기존 보유 얼리고 새 사이클 시작)</option>
+      </select>
+      <div class="row" style="margin-top:12px"><button class="primary" id="saveExhaustionBtn">소진 방식 저장</button></div>
     </div>
     <div class="msg" id="configMsg"></div>
   </div>
@@ -180,21 +189,21 @@ function computeCycles(orders){
   for(const o of filled){
     const q=parseFloat(o.filled_qty),p=parseFloat(o.filled_avg_price),amt=q*p;
     if(o.side==="buy"){
-      if(qty<=0.0001||!cur){cur={buys:0,buyOrders:0,buyDays:new Set(),buyCost:0,buyQty:0,sellProceeds:0,sellQty:0,closed:false};cycles.push(cur);}
+      if(qty<=0.0001||!cur){cur={buys:0,buyOrders:0,buyDays:new Set(),buyCost:0,buyQty:0,sellProceeds:0,sellQty:0,closed:false,startAt:o.filled_at||o.submitted_at,endAt:null};cycles.push(cur);}
       cur.buyOrders++;
       cur.buyDays.add(new Date(o.filled_at||o.submitted_at).toLocaleDateString("en-CA",{timeZone:"America/New_York"}));
       cur.buys=cur.buyDays.size;
       cur.buyCost+=amt;cur.buyQty+=q;qty+=q;
     }else if(o.side==="sell"){
-      if(!cur){cur={buys:0,buyCost:0,buyQty:0,sellProceeds:0,sellQty:0,closed:false};cycles.push(cur);}
+      if(!cur){cur={buys:0,buyOrders:0,buyDays:new Set(),buyCost:0,buyQty:0,sellProceeds:0,sellQty:0,closed:false,startAt:o.filled_at||o.submitted_at,endAt:null};cycles.push(cur);}
       cur.sellProceeds+=amt;cur.sellQty+=q;qty-=q;
-      if(qty<=0.0001){qty=0;cur.closed=true;cur.realized=cur.sellProceeds-cur.buyCost;cur=null;}
+      if(qty<=0.0001){qty=0;cur.closed=true;cur.endAt=o.filled_at||o.submitted_at;cur.realized=cur.sellProceeds-cur.buyCost;cur=null;}
     }
   }
   return{cycles,filled};
 }
 function effectiveSettings(){
-  const d={total_budget:800,splits:40,daily_budget:10,target_profit_pct:10};
+  const d={total_budget:400,splits:40,daily_budget:10,target_profit_pct:10};
   const c=configCache&&configCache.current;
   if(c){for(const k of Object.keys(d)){if(c[k]!==null&&c[k]!==undefined)d[k]=Number(c[k]);}}
   return d;
@@ -236,15 +245,17 @@ function render(account,positions,orders){
     stat("남은 예산",money(remainBudget))+
     stat("현금",money(account?account.cash:0))+
     stat("총자산",money(account?account.equity:0));
-  const totBuy=cycles.reduce((a,c)=>a+c.buyCost,0);
-  const totSell=cycles.reduce((a,c)=>a+c.sellProceeds,0);
-  const realized=cycles.filter(c=>c.closed).reduce((a,c)=>a+(c.realized||0),0);
-  const doneCount=cycles.filter(c=>c.closed).length;
-  $("totals").innerHTML=
-    stat("전체 누적 매수",money(totBuy))+
-    stat("전체 누적 매도",money(totSell))+
-    stat("완료 사이클",doneCount+"회")+
-    stat("완료 사이클 실현손익",(realized>=0?"+":"−")+money(Math.abs(realized)));
+  const fmtD=iso=>iso?new Date(iso).toLocaleDateString("ko-KR",{month:"numeric",day:"numeric"}):"-";
+  $("cyclesBody").innerHTML=cycles.map((c,i)=>{
+    const realized=c.closed?(c.realized||0):null;
+    const rPct=c.closed&&c.buyCost>0?realized/c.buyCost*100:null;
+    const period=fmtD(c.startAt)+" ~ "+(c.closed?fmtD(c.endAt):"진행 중");
+    const rTxt=realized===null?"-":((realized>=0?"+":"−")+money(Math.abs(realized)));
+    const rCls=realized===null?"":(realized>=0?"pos":"neg");
+    return "<tr><td>"+(i+1)+"</td><td>"+period+"</td><td>"+c.buys+"회</td><td>"+money(c.buyCost)+"</td><td>"+(c.sellProceeds>0?money(c.sellProceeds):"-")+"</td><td class=\""+rCls+"\">"+rTxt+"</td><td class=\""+rCls+"\">"+(rPct===null?"-":pct(rPct))+"</td><td>"+(c.closed?"완료":"진행 중")+"</td></tr>";
+  }).join("")||'<tr><td colspan="8">사이클 기록이 없습니다</td></tr>';
+  const soul=configCache&&configCache.soul;
+  $("soulNote").textContent=soul?("영혼법으로 얼린 보유: "+Number(soul.qty).toFixed(6)+"주 · 원가 "+money(soul.cost)+" (새 사이클 수익만큼 조금씩 정리됩니다)"):"";
   const recent=[...(orders||[])].sort((a,b)=>new Date(b.submitted_at||b.created_at)-new Date(a.submitted_at||a.created_at)).slice(0,15);
   $("ordersBody").innerHTML=recent.map(o=>{
     const q=parseFloat(o.filled_qty||0),p=parseFloat(o.filled_avg_price||0);
@@ -295,7 +306,7 @@ function sampleData(){
   push("sell",10,44);
   for(let i=0;i<17;i++)push("buy",10/52.61,52.61);
   const shares=17*10/52.61;
-  configCache={version:1,symbol:"TQQQ",pause_buys:false,current:{total_budget:800,splits:40,daily_budget:10,target_profit_pct:10},next:{total_budget:800,splits:80,daily_budget:10,target_profit_pct:10}};
+  configCache={version:2,symbol:"TQQQ",pause_buys:false,exhaustion_mode:"reset",current:{total_budget:400,splits:40,daily_budget:10,target_profit_pct:10},next:{total_budget:400,splits:40,daily_budget:10,target_profit_pct:10},soul:null};
   showDash(true);
   render({cash:99000,equity:99175.47},[{symbol:"TQQQ",qty:String(shares),avg_entry_price:"52.61",current_price:"54.30",market_value:String(shares*54.30),cost_basis:"170"}],orders);
   showConfig();
@@ -325,9 +336,11 @@ async function ghPutConfig(message){
   let r=await fetchTimeout(GH_CONFIG,{method:"PUT",headers:Object.assign({"Content-Type":"application/json"},ghHeaders()),body:JSON.stringify(body)});
   if(r.status===409){
     const fresh=await ghGetConfig();
-    const keepNext=configCache.next,keepPause=configCache.pause_buys;
+    const keepNext=configCache.next,keepPause=configCache.pause_buys,keepMode=configCache.exhaustion_mode;
     configCache=fresh;
-    if(message.indexOf("다음")>=0)configCache.next=keepNext;else configCache.pause_buys=keepPause;
+    if(message.indexOf("다음")>=0)configCache.next=keepNext;
+    else if(message.indexOf("소진")>=0)configCache.exhaustion_mode=keepMode;
+    else configCache.pause_buys=keepPause;
     body.content=b64encodeUtf8(JSON.stringify(configCache,null,2)+"\n");body.sha=configSha;
     r=await fetchTimeout(GH_CONFIG,{method:"PUT",headers:Object.assign({"Content-Type":"application/json"},ghHeaders()),body:JSON.stringify(body)});
   }
@@ -337,7 +350,7 @@ async function ghPutConfig(message){
 }
 function fmtSettings(s){
   if(!s)return "설정 없음";
-  const total=s.total_budget==null?"미설정(기본 $800)":money(s.total_budget);
+  const total=s.total_budget==null?"미설정(기본 $400)":money(s.total_budget);
   const splits=s.splits==null?"미설정(기본 40회)":s.splits+"회";
   return "총금액 "+total+" · 분할 "+splits+" · 일일 "+money(s.daily_budget)+" · 목표 +"+s.target_profit_pct+"%";
 }
@@ -349,6 +362,7 @@ function showConfig(){
   const base=configCache.next||Object.assign({},effectiveSettings());
   $("nextTotal").value=base.total_budget;$("nextSplits").value=base.splits;
   $("nextDaily").value=base.daily_budget;$("nextTarget").value=base.target_profit_pct;
+  $("exhaustionMode").value=configCache.exhaustion_mode==="soul"?"soul":"reset";
   const pb=$("pauseBtn");pb.disabled=sampleMode;
   pb.textContent=configCache.pause_buys?"매수 중단 중 — 재개":"매수 중단";
 }
@@ -369,6 +383,17 @@ async function saveNext(){
     configCache.next={total_budget:total,splits:splits,daily_budget:Math.round(daily*100)/100,target_profit_pct:target};
     await ghPutConfig("대시보드: 다음 사이클 설정 변경");
     showConfig();setMsg("configMsg","다음 사이클 설정을 저장했습니다. 현재 사이클에는 영향이 없습니다.","ok");
+  }catch(e){setMsg("configMsg",netErr(e),"err");}
+}
+async function saveExhaustion(){
+  if(sampleMode){setMsg("configMsg","샘플 미리보기에서는 설정을 저장할 수 없습니다.","err");return;}
+  setMsg("configMsg","저장 중…");
+  try{
+    if(!configCache)await ghGetConfig();
+    configCache.exhaustion_mode=$("exhaustionMode").value;
+    await ghPutConfig("대시보드: 소진 방식 변경 ("+configCache.exhaustion_mode+")");
+    showConfig();
+    setMsg("configMsg",configCache.exhaustion_mode==="soul"?"영혼법으로 저장했습니다. 소진 시 기존 보유를 얼리고 새 사이클을 시작합니다.":"전량 매도 후 재시작으로 저장했습니다. 소진 시 전량 매도하고 새 사이클을 시작합니다.","ok");
   }catch(e){setMsg("configMsg",netErr(e),"err");}
 }
 async function togglePause(){
@@ -393,6 +418,7 @@ $("diagBtn").addEventListener("click",diagnose);
 $("refreshBtn").addEventListener("click",refresh);
 $("loadConfigBtn").addEventListener("click",loadConfig);
 $("saveNextBtn").addEventListener("click",saveNext);
+$("saveExhaustionBtn").addEventListener("click",saveExhaustion);
 $("pauseBtn").addEventListener("click",togglePause);
 $("nextTotal").addEventListener("input",()=>linkForm("total"));
 $("nextSplits").addEventListener("input",()=>linkForm("splits"));
