@@ -218,7 +218,9 @@ function stat(k,v){return '<div class="stat"><div class="k">'+k+'</div><div clas
 async function fetchBars(startIso){
   try{
     const start=(startIso||new Date(Date.now()-120*86400000).toISOString()).slice(0,10);
-    const j=await alpacaGet("/v2/stocks/TQQQ/bars?timeframe=1Day&start="+start+"&limit=200&feed=iex&adjustment=raw");
+    const r=await fetchTimeout("https://data.alpaca.markets/v2/stocks/TQQQ/bars?timeframe=1Day&start="+start+"&limit=200&feed=iex&adjustment=raw",{headers:alpacaHeaders()});
+    if(!r.ok)return [];
+    const j=await r.json();
     return (j&&j.bars)||[];
   }catch(e){return [];}
 }
