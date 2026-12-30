@@ -180,8 +180,11 @@ function computeCycles(orders){
   for(const o of filled){
     const q=parseFloat(o.filled_qty),p=parseFloat(o.filled_avg_price),amt=q*p;
     if(o.side==="buy"){
-      if(qty<=0.0001||!cur){cur={buys:0,buyCost:0,buyQty:0,sellProceeds:0,sellQty:0,closed:false};cycles.push(cur);}
-      cur.buys++;cur.buyCost+=amt;cur.buyQty+=q;qty+=q;
+      if(qty<=0.0001||!cur){cur={buys:0,buyOrders:0,buyDays:new Set(),buyCost:0,buyQty:0,sellProceeds:0,sellQty:0,closed:false};cycles.push(cur);}
+      cur.buyOrders++;
+      cur.buyDays.add(new Date(o.filled_at||o.submitted_at).toLocaleDateString("en-CA",{timeZone:"America/New_York"}));
+      cur.buys=cur.buyDays.size;
+      cur.buyCost+=amt;cur.buyQty+=q;qty+=q;
     }else if(o.side==="sell"){
       if(!cur){cur={buys:0,buyCost:0,buyQty:0,sellProceeds:0,sellQty:0,closed:false};cycles.push(cur);}
       cur.sellProceeds+=amt;cur.sellQty+=q;qty-=q;
@@ -220,10 +223,11 @@ function render(account,positions,orders){
   $("toTarget").textContent=cum>0?remainPp.toFixed(2)+"%p 남음":"-";
   $("targetPrice").textContent=avg>0?"목표 매도가 "+money(targetPrice)+" (+"+s.target_profit_pct+"%)":"";
   $("progressBar").style.width=Math.min(100,s.splits?cur.buys/s.splits*100:0)+"%";
-  $("progressText").textContent=cur.buys+"회 / 총 "+s.splits+"회 진행 · 남은 분할 "+remainSplits+"회 (총 "+s.splits+"회 기준)";
+  const overSplits=Math.max(0,cur.buys-s.splits);
+  $("progressText").textContent=cur.buys+"회 / 총 "+s.splits+"회 진행 (날짜 기준, 주문 "+(cur.buyOrders||0)+"건) · "+(overSplits>0?s.splits+"회 초과 +"+overSplits+"회 진행 중":"남은 분할 "+remainSplits+"회 (총 "+s.splits+"회 기준)");
   $("stats").innerHTML=
-    stat("현재 사이클 매수 횟수",cur.buys+"회 / 총 "+s.splits+"회")+
-    stat("남은 분할 (총 "+s.splits+"회 기준)",remainSplits+"회")+
+    stat("현재 사이클 매수 횟수 (날짜 기준)",cur.buys+"회 / 총 "+s.splits+"회")+
+    stat("남은 분할 (총 "+s.splits+"회 기준)",overSplits>0?"0회 ("+overSplits+"회 초과)":remainSplits+"회")+
     stat("누적 매수금액",money(cum))+
     stat("보유 주식수",shares.toLocaleString("en-US",{maximumFractionDigits:6})+"주")+
     stat("평단가",avg?money(avg):"-")+
