@@ -79,17 +79,18 @@ h2{font-size:17px;margin:2px 0 8px}h3{font-size:15px;margin:16px 0 4px}
     <div class="msg" id="dashMsg"></div>
   </div>
 
+  <div class="card"><div class="grid" id="stats"></div></div>
+
   <div class="card">
-    <h2>이번 사이클 수익률 움직임 (-10% ~ +10%)</h2>
+    <h2 id="chartTitle">사이클 수익률 움직임</h2>
     <div id="cycleChart"></div>
     <div class="small" id="cycleChartNote"></div>
   </div>
 
-  <div class="card"><div class="grid" id="stats"></div></div>
-
   <div class="card">
     <h2>사이클별 실적</h2>
     <div style="overflow-x:auto"><table><thead><tr><th>사이클</th><th>기간</th><th>매수</th><th>누적 매수</th><th>매도 금액</th><th>실현손익</th><th>수익률</th><th>상태</th></tr></thead><tbody id="cyclesBody"></tbody></table></div>
+    <div class="small" style="margin-top:8px">상태 칸을 누르면 그 사이클의 수익률 그래프를 위에서 볼 수 있습니다.</div>
     <div class="small" id="soulNote" style="margin-top:8px"></div>
   </div>
 
@@ -157,7 +158,7 @@ const $=id=>document.getElementById(id);
 const ALPACA="https://paper-api.alpaca.markets";
 const GH_CONFIG="https://api.github.com/repos/charlielcy-lee/infinite-bot/contents/config.json";
 const LS={key:"alpaca_paper_key_id",secret:"alpaca_paper_secret",token:"github_infinite_bot_token"};
-let sampleMode=false,autoTimer=null,configCache=null,configSha=null;
+let sampleMode=false,autoTimer=null,configCache=null,configSha=null,lastCycles=null,lastFilled=null,lastBars=null,selectedCycle=-1;
 const money=n=>"$"+Number(n||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 const pct=n=>(n>=0?"+":"")+Number(n||0).toFixed(2)+"%";
 const clean=s=>(s||"").replace(/[\s\u200B-\u200D\uFEFF]/g,"");
@@ -224,16 +225,23 @@ async function fetchBars(startIso){
     return (j&&j.bars)||[];
   }catch(e){return [];}
 }
-function renderChart(cycles,filled,bars){
-  const el=$("cycleChart"),note=$("cycleChartNote");
-  const cur=cycles.length?cycles[cycles.length-1]:null;
-  if(!cur||!bars||!bars.length){el.innerHTML="";note.textContent="그래프 데이터가 없습니다.";return;}
+function renderChart(cycles,filled,bars,idx){
+  const el=$("cycleChart"),note=$("cycleChartNote"),title=$("chartTitle");
+  if(!cycles||!cycles.length){el.innerHTML="";note.textContent="그래프 데이터가 없습니다.";return;}
+  if(idx===undefined||idx<0||idx>=cycles.length)idx=cycles.length-1;
+  selectedCycle=idx;
+  const cur=cycles[idx];
+  const fmtD=iso=>iso?new Date(iso).toLocaleDateString("ko-KR",{year:"numeric",month:"numeric",day:"numeric"}):"-";
+  const period=fmtD(cur.startAt)+" ~ "+(cur.closed?fmtD(cur.endAt):"진행 중");
+  title.textContent=(idx+1)+"차 사이클 수익률 움직임 ("+period+" · -10% ~ +10%)";
+  if(!bars||!bars.length){el.innerHTML="";note.textContent="그래프 데이터가 없습니다.";return;}
   const startT=cur.startAt?new Date(cur.startAt).getTime():0;
-  const buys=filled.filter(o=>o.side==="buy"&&new Date(o.filled_at||o.submitted_at).getTime()>=startT-86400000);
+  const endT=cur.closed&&cur.endAt?new Date(cur.endAt).getTime():Date.now();
+  const buys=filled.filter(o=>o.side==="buy"&&new Date(o.filled_at||o.submitted_at).getTime()>=startT-86400000&&new Date(o.filled_at||o.submitted_at).getTime()<=endT+86400000);
   const pts=[];
   for(const b of bars){
     const bt=new Date(b.t).getTime();
-    if(bt<startT-86400000)continue;
+    if(bt<startT-86400000||bt>endT+86400000)continue;
     let qty=0,cost=0;
     for(const o of buys){
       if(new Date(o.filled_at||o.submitted_at).getTime()<=bt+86400000){
@@ -242,25 +250,26 @@ function renderChart(cycles,filled,bars){
     }
     if(qty>0&&cost>0)pts.push({t:b.t,pct:(b.c/(cost/qty)-1)*100});
   }
+  if(cur.closed&&cur.buyCost>0)pts.push({t:cur.endAt,pct:(cur.realized||0)/cur.buyCost*100});
   if(pts.length<2){el.innerHTML="";note.textContent="그래프를 그릴 데이터가 아직 부족합니다.";return;}
-  const W=600,H=150,pad=8;
-  const y=v=>{const c=Math.max(-10,Math.min(10,v));return pad+(10-c)/20*(H-2*pad);};
-  const x=i=>pad+i/(pts.length-1)*(W-2*pad);
+  const W=600,H=170,padX=10,padTop=22,padBot=24;
+  const y=v=>{const c=Math.max(-10,Math.min(10,v));return padTop+(10-c)/20*(H-padTop-padBot);};
+  const x=i=>padX+i/(pts.length-1)*(W-2*padX);
   const line=pts.map((pt,i)=>x(i).toFixed(1)+","+y(pt.pct).toFixed(1)).join(" ");
   const last=pts[pts.length-1].pct;
   const mn=Math.min(...pts.map(pt=>pt.pct)),mx=Math.max(...pts.map(pt=>pt.pct));
   const color=last>=0?"#c0392b":"#1e8449";
   el.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block" role="img" aria-label="사이클 수익률 그래프">'
-    +'<line x1="'+pad+'" y1="'+y(10)+'" x2="'+(W-pad)+'" y2="'+y(10)+'" stroke="#c0392b" stroke-dasharray="4 4" stroke-width="1"/>'
-    +'<line x1="'+pad+'" y1="'+y(0)+'" x2="'+(W-pad)+'" y2="'+y(0)+'" stroke="#999" stroke-dasharray="4 4" stroke-width="1"/>'
-    +'<line x1="'+pad+'" y1="'+y(-10)+'" x2="'+(W-pad)+'" y2="'+y(-10)+'" stroke="#1e8449" stroke-dasharray="4 4" stroke-width="1"/>'
-    +'<text x="'+(W-pad)+'" y="'+(y(10)-2)+'" font-size="11" text-anchor="end" fill="#c0392b">+10% 목표</text>'
-    +'<text x="'+(W-pad)+'" y="'+(y(0)-2)+'" font-size="11" text-anchor="end" fill="#888">0%</text>'
-    +'<text x="'+(W-pad)+'" y="'+(y(-10)+12)+'" font-size="11" text-anchor="end" fill="#1e8449">-10%</text>'
+    +'<line x1="'+padX+'" y1="'+y(10)+'" x2="'+(W-padX)+'" y2="'+y(10)+'" stroke="#c0392b" stroke-dasharray="4 4" stroke-width="1"/>'
+    +'<line x1="'+padX+'" y1="'+y(0)+'" x2="'+(W-padX)+'" y2="'+y(0)+'" stroke="#999" stroke-dasharray="4 4" stroke-width="1"/>'
+    +'<line x1="'+padX+'" y1="'+y(-10)+'" x2="'+(W-padX)+'" y2="'+y(-10)+'" stroke="#1e8449" stroke-dasharray="4 4" stroke-width="1"/>'
+    +'<text x="'+(W-padX)+'" y="'+(y(10)-6)+'" font-size="12" text-anchor="end" fill="#c0392b">+10% 목표</text>'
+    +'<text x="'+(W-padX)+'" y="'+(y(0)-6)+'" font-size="12" text-anchor="end" fill="#888">0%</text>'
+    +'<text x="'+(W-padX)+'" y="'+(y(-10)+16)+'" font-size="12" text-anchor="end" fill="#1e8449">-10%</text>'
     +'<polyline points="'+line+'" fill="none" stroke="'+color+'" stroke-width="2.5" stroke-linejoin="round"/>'
     +'<circle cx="'+x(pts.length-1)+'" cy="'+y(last)+'" r="4" fill="'+color+'"/>'
     +'</svg>';
-  note.textContent="사이클 시작부터 일별 종가 기준 · 최저 "+pct(mn)+" · 최고 "+pct(mx)+" · 최근 종가 기준 "+pct(last);
+  note.textContent=(idx+1)+"차 사이클 · 일별 종가 기준 · 최저 "+pct(mn)+" · 최고 "+pct(mx)+" · "+(cur.closed?"최종 실현 ":"최근 종가 기준 ")+pct(last);
 }
 function render(account,positions,orders,bars){
   const pos=(positions||[]).find(p=>p.symbol==="TQQQ");
@@ -309,7 +318,9 @@ function render(account,positions,orders,bars){
   }).join("")||'<tr><td colspan="8">사이클 기록이 없습니다</td></tr>';
   const soul=configCache&&configCache.soul;
   $("soulNote").textContent=soul?("영혼법으로 얼린 보유: "+Number(soul.qty).toFixed(6)+"주 · 원가 "+money(soul.cost)+" (새 사이클 수익만큼 조금씩 정리됩니다)"):"";
-  renderChart(cycles,filled,bars);
+  lastCycles=cycles;lastFilled=filled;lastBars=bars;
+  if(selectedCycle<0||selectedCycle>=cycles.length)selectedCycle=cycles.length-1;
+  renderChart(cycles,filled,bars,selectedCycle);
   const recent=[...(orders||[])].sort((a,b)=>new Date(b.submitted_at||b.created_at)-new Date(a.submitted_at||a.created_at)).slice(0,15);
   $("ordersBody").innerHTML=recent.map(o=>{
     const q=parseFloat(o.filled_qty||0),p=parseFloat(o.filled_avg_price||0);
@@ -469,6 +480,12 @@ function linkForm(changed){
   if(changed==="daily"&&total>0&&daily>0){$("nextSplits").value=Math.max(1,Math.round(total/daily));}
   else if(total>0&&splits>=1){$("nextDaily").value=Math.round(total/splits*100)/100;}
 }
+$("cyclesBody").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-cycle]");
+  if(!b||!lastCycles)return;
+  renderChart(lastCycles,lastFilled,lastBars,parseInt(b.dataset.cycle,10));
+  $("chartTitle").scrollIntoView({behavior:"smooth",block:"start"});
+});
 $("connectBtn").addEventListener("click",connect);
 $("sampleBtn").addEventListener("click",sampleData);
 $("diagBtn").addEventListener("click",diagnose);
